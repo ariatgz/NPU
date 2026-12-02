@@ -17,7 +17,7 @@ module conv_core1(
 
     logic [7:0] window [2:0][2:0];
 
-    line_buffer(
+    line_buffer u_line_buffer(
         .clk(clk),
         .reset(reset),
         .data_in(data_in),
@@ -25,7 +25,7 @@ module conv_core1(
         .window_out(window)
     );
 
-    sys_array(
+    sys_array u_sys_array(
         .clk(clk),
         .reset(reset),
         .data_in(window),

@@ -58,7 +58,7 @@ generate
             end
 
 
-            acc_shifted[i] = acc[i] >> SHIFT_CONV;
+            acc_shifted[i] = acc[i] >>> SHIFT_CONV;
             acc_sat[i] = satInt8(acc_shifted[i]);
 
             mac_out[i] = {{8{acc_sat[i][7]}},acc_sat[i]};
