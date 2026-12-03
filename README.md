@@ -34,6 +34,4 @@ NPU_GUIDE.md            Walkthrough of every module
 | SW3 | 0 = show digit, 1 = debug view |
 | LED0-3 | Conv done, RAM written, flatten done, result ready |
 
-The predicted digit is shown on a 7-segment display on PMOD JC/JD.
-
 See [NPU_GUIDE.md](NPU_GUIDE.md) for a detailed explanation of the design.
