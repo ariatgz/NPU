@@ -53,9 +53,6 @@ module NPU_TOP(
 
     // ------------------------------------------------------------------
     // Clock: 100 MHz -> 10 MHz
-    //   The conv MAC tree and the FC ROM read are combinational, so the
-    //   datapath runs on a slower clock (same choice as the book).
-    //   A Clocking Wizard (MMCM) would be cleaner than a fabric divider.
     // ------------------------------------------------------------------
     logic       clk_npu;
     logic [2:0] clk_div_cnt;
@@ -87,11 +84,7 @@ module NPU_TOP(
     assign reset = rst_sync[1];
 
 
-    // ------------------------------------------------------------------
-    // Start: synchronise BTN[1], take the rising edge, and only accept it
-    // once per reset. This also hides button bounce from the pipeline,
-    // because a bounce mid-run would restart the RAM write counter.
-    // ------------------------------------------------------------------
+
     logic [2:0] start_sync;
     logic       busy;
     logic       start_pulse;
