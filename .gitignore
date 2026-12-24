@@ -18,3 +18,4 @@ NPU.gen/
 NPU.srcs/utils_1/
 __pycache__/
 *.pyc
+dfx_runtime.txt
