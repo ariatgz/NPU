@@ -9,22 +9,26 @@ send_image.py - talk to the NPU over its UART.
 Image sources (784 pixels, 28x28, row-major, 0 = black .. 255 = white, MNIST style):
   .hex   one 2-digit hex byte per line (same format as input_img.hex)
   .bin   784 raw bytes
-  other  any image Pillow can open; converted to 8-bit grey and resized to 28x28
-         (--invert for a dark digit on a light background)
+  other  any picture Pillow can open (photo, drawing, screenshot). It is normalised the
+         MNIST way by img2hex.py: auto polarity, crop, thicken, fit 20x20, centre in 28x28.
+         --invert forces inversion, --raw skips the normalisation (plain resize).
 
 Reply from the board (42 bytes): 'R', digit, then 10 little-endian int32 scores.
 Needs:  pip install pyserial      (and pillow for png/jpg input)
 """
 import argparse
+import os
 import struct
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 FRAME_LEN = 42
 IMG_LEN = 784
 
 
-def load_image(path, invert=False):
+def load_image(path, invert=False, raw=False):
     if path.lower().endswith(".hex"):
         with open(path) as fh:
             vals = [int(tok, 16) for line in fh for tok in line.split() if not tok.startswith("//")]
@@ -37,8 +41,12 @@ def load_image(path, invert=False):
             from PIL import Image
         except ImportError:
             sys.exit("Pillow is needed for image files: pip install pillow")
-        img = Image.open(path).convert("L").resize((28, 28), Image.LANCZOS)
-        data = img.tobytes()
+        if raw:
+            data = Image.open(path).convert("L").resize((28, 28), Image.LANCZOS).tobytes()
+        else:
+            from img2hex import mnistify
+            data = mnistify(Image.open(path), invert=True if invert else None).tobytes()
+            invert = False
     if invert:
         data = bytes(255 - b for b in data)
     if len(data) != IMG_LEN:
@@ -86,6 +94,8 @@ def main():
     ap.add_argument("--listen", action="store_true", help="only wait for a reply (press the start button)")
     ap.add_argument("--timeout", type=float, default=3.0, help="seconds to wait for the reply")
     ap.add_argument("--show", action="store_true", help="print the image as ASCII before sending")
+    ap.add_argument("--raw", action="store_true", help="plain resize instead of MNIST-style normalisation")
+    ap.add_argument("--predict", action="store_true", help="also print what the bit-exact model expects")
     args = ap.parse_args()
 
     try:
@@ -102,9 +112,14 @@ def main():
 
         if not args.image:
             ap.error("an image file is required unless --listen is given")
-        data = load_image(args.image, args.invert)
+        data = load_image(args.image, args.invert, args.raw)
         if args.show:
             show_image(data)
+        if args.predict:
+            from img2hex import predict
+            import numpy as np
+            d, sc = predict(np.frombuffer(data, dtype=np.uint8).reshape(28, 28))
+            print(f"model expects digit {d}")
         t0 = time.time()
         ser.write(data)
         ser.flush()
