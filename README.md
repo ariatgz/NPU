@@ -158,6 +158,7 @@ NPU.srcs/constrs_1/new         Pin and timing constraints for the XCKU5P core bo
 NPU.srcs/sim_1/new             Testbenches (npu_top_tb.sv, conv1_tb.sv, fcl_tb.sv)
 tools/send_image.py            Send an image over UART and print the result
 tools/images/                  One MNIST digit per class as .hex, with expected outputs
+tools/img2hex.py               Turn a photo or drawing of a digit into a .hex (MNIST-style normalisation)
 tools/npu_model.py             Bit-exact Python model of the RTL (used for golden files)
 tools/gen_golden.py            Regenerate the simulation golden files
 tools/train_npu.py             Quantization-aware training of the network (numpy)
@@ -205,7 +206,14 @@ pip install pyserial pillow
 python tools/send_image.py COM5 NPU.srcs/sources_1/mem/input_img.hex   # should answer 0
 python tools/send_image.py COM5 my_digit.png --invert --show
 python tools/send_image.py COM5 --listen                                # report a button-started run
+python tools/send_image.py COM5 photo_of_a_digit.jpg --show --predict   # your own picture
+python tools/img2hex.py photo_of_a_digit.jpg --predict                  # just make the .hex and check it
 ```
+
+Pictures are normalised the way MNIST was made (bright digit on black, cropped, strokes thickened,
+fitted to 20×20, centred by centre of mass in 28×28). One digit per picture, any size, dark pen on
+light paper or the reverse. `--predict` runs the bit-exact model so you can see what the FPGA will
+answer without sending.
 
 Protocol (`uart_ctrl.sv`):
 
