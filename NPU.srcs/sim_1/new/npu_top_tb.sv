@@ -16,6 +16,14 @@
 //   3. A second BTN[1] press without reset is ignored.
 //   4. Debug view (SW[3]=1) shows the last conv1 output of each channel.
 //   5. Reset clears the result; a second run gives the same answer.
+//   6. UART: a partial image followed by silence is discarded (timeout).
+//   7. UART: the golden image loaded over UART auto-runs and the 42-byte
+//      reply carries the golden digit and scores.
+//   8. UART: a different image (inverted) lands in the RAM exactly, runs,
+//      and the reply matches the hardware's own result registers.
+//   9. A button-started run is also reported over UART.
+//
+//   UART_TIMEOUT_CLKS is shortened to 2000 clocks (200 us) for test 6.
 // ============================================================================
 
 module npu_top_tb;
@@ -29,10 +37,21 @@ module npu_top_tb;
     logic [3:0] SW  = '0;
     logic [3:0] BTN = '0;
     logic [3:0] LED, jc, jd;
+    logic       uart_rx = 1'b1;
+    logic       uart_tx;
 
     always #5 CLK = ~CLK;                       // 100 MHz board clock
 
-    NPU_TOP dut (.CLK(CLK), .SW(SW), .BTN(BTN), .LED(LED), .jc(jc), .jd(jd));
+    localparam int  UART_CLKS_PER_BIT = 87;                   // 10 MHz / 115200
+    localparam int  UART_TIMEOUT_CLKS = 2000;                 // 200 us for the test
+    localparam time UART_BIT = UART_CLKS_PER_BIT * 100ns;     // matches the DUT divider
+
+    NPU_TOP #(
+        .UART_CLKS_PER_BIT (UART_CLKS_PER_BIT),
+        .UART_TIMEOUT_CLKS (UART_TIMEOUT_CLKS)
+    ) dut (
+        .CLK(CLK), .SW(SW), .BTN(BTN), .LED(LED), .jc(jc), .jd(jd),
+        .uart_rx(uart_rx), .uart_tx(uart_tx));
 
     // ---------------- golden data ----------------
     logic [15:0] gold_pool  [0:FEAT_DIM-1];
@@ -40,6 +59,7 @@ module npu_top_tb;
     logic [31:0] gold_score [0:NUM_CLASS-1];
     logic [3:0]  gold_arg   [0:0];
     logic [15:0] gold_conv1 [0:676*NUM_CH-1];
+    logic [7:0]  gold_img   [0:783];
 
     initial begin
         $readmemh("conv1_pool_out.hex", gold_pool);
@@ -47,7 +67,45 @@ module npu_top_tb;
         $readmemh("fc_scores.hex",      gold_score);
         $readmemh("fc_argmax.hex",      gold_arg);
         $readmemh("conv1_out.hex",      gold_conv1);
+        $readmemh("input_img.hex",      gold_img);
     end
+
+    // ---------------- UART bus functional model ----------------
+    localparam int FRAME_LEN = 42;
+
+    task automatic uart_send_byte(input logic [7:0] b);
+        uart_rx = 1'b0;  #UART_BIT;                         // start
+        for (int i = 0; i < 8; i++) begin uart_rx = b[i]; #UART_BIT; end
+        uart_rx = 1'b1;  #UART_BIT;                         // stop
+    endtask
+
+    task automatic uart_send_image(input logic [7:0] img [0:783]);
+        for (int i = 0; i < 784; i++) uart_send_byte(img[i]);
+    endtask
+
+    task automatic uart_recv_byte(output logic [7:0] b);
+        @(negedge uart_tx);
+        #(UART_BIT / 2);
+        for (int i = 0; i < 8; i++) begin #UART_BIT; b[i] = uart_tx; end
+        #UART_BIT;                                          // middle of stop bit
+    endtask
+
+    // receive a 42-byte reply with a timeout; ok = 0 on timeout
+    task automatic uart_recv_frame(output logic [7:0] f [0:FRAME_LEN-1], output bit ok);
+        ok = 0;
+        fork
+            begin
+                for (int i = 0; i < FRAME_LEN; i++) uart_recv_byte(f[i]);
+                ok = 1;
+            end
+            #100ms;
+        join_any
+        disable fork;
+    endtask
+
+    function automatic logic signed [31:0] frame_score(input logic [7:0] f [0:FRAME_LEN-1], input int c);
+        return {f[2+4*c+3], f[2+4*c+2], f[2+4*c+1], f[2+4*c+0]};
+    endfunction
 
     // ---------------- helpers ----------------
     int n_fail = 0;
@@ -179,9 +237,92 @@ module npu_top_tb;
         $display("-- 5. reset, run again");
         press_reset();
         check(LED == 4'b0000 && {jd, jc} == pins_for(0, 1), "reset clears LEDs and display");
-        run_and_wait(finished);
-        check(finished && dut.result_class == first_class,
-              $sformatf("second run predicts %0d again", dut.result_class));
+        begin
+            logic [7:0] f [0:FRAME_LEN-1];
+            bit ok;
+            fork
+                run_and_wait(finished);
+                uart_recv_frame(f, ok);     // the reply starts within 200 ns of the result
+            join
+            check(finished && dut.result_class == first_class,
+                  $sformatf("second run predicts %0d again", dut.result_class));
+            check(ok && f[0] == 8'h52 && f[1] == gold_arg[0], "button run reported over UART");
+        end
+
+        // 6. UART: partial image followed by silence -> discarded
+        $display("-- 6. UART partial image + timeout");
+        begin
+            for (int i = 0; i < 10; i++) uart_send_byte(8'hAA);
+            check(dut.u_uart.lstate == dut.u_uart.L_LOAD && dut.u_uart.pix_cnt == 10, "loader holding 10 pixels");
+            #(UART_TIMEOUT_CLKS * 100ns + 50us);
+            check(dut.u_uart.lstate == dut.u_uart.L_IDLE, "loader back to IDLE after timeout");
+        end
+
+        // 7. UART: golden image -> auto run -> reply
+        $display("-- 7. UART load golden image, auto run, reply");
+        begin
+            logic [7:0] f [0:FRAME_LEN-1];
+            bit ok;
+            fork
+                uart_send_image(gold_img);
+                uart_recv_frame(f, ok);
+            join
+            check(ok, "reply frame received");
+            check(f[0] == 8'h52, "frame starts with 'R'");
+            check(f[1] == gold_arg[0], $sformatf("frame digit %0d = golden %0d", f[1], gold_arg[0]));
+            bad = 0;
+            for (int c = 0; c < NUM_CLASS; c++)
+                if (frame_score(f, c) !== $signed(gold_score[c])) bad++;
+            check(bad == 0, "frame scores = fc_scores.hex");
+            check(LED == 4'b1111, "all 4 LEDs on after UART run");
+            check({jd, jc} == pins_for(gold_arg[0], 0), "7-seg shows the digit after UART run");
+            bad = 0;
+            for (int i = 0; i < 784; i++)
+                if (dut.u_image_ram.mem[i] !== gold_img[i]) bad++;
+            check(bad == 0, $sformatf("image RAM = sent image (%0d / 784 wrong)", bad));
+        end
+
+        // 8. UART: a different image (inverted) -> RAM exact, reply = HW regs
+        $display("-- 8. UART load inverted image");
+        begin
+            logic [7:0] inv [0:783];
+            logic [7:0] f [0:FRAME_LEN-1];
+            bit ok;
+            for (int i = 0; i < 784; i++) inv[i] = ~gold_img[i];
+            fork
+                uart_send_image(inv);
+                uart_recv_frame(f, ok);
+            join
+            check(ok, "reply frame received");
+            bad = 0;
+            for (int i = 0; i < 784; i++)
+                if (dut.u_image_ram.mem[i] !== inv[i]) bad++;
+            check(bad == 0, $sformatf("image RAM = inverted image (%0d / 784 wrong)", bad));
+            check(f[1] == dut.result_class, $sformatf("frame digit %0d = HW result_class %0d", f[1], dut.result_class));
+            bad = 0;
+            for (int c = 0; c < NUM_CLASS; c++)
+                if (frame_score(f, c) !== dut.fc_scores[c]) bad++;
+            check(bad == 0, "frame scores = HW fc_scores");
+            check(dut.result_valid && LED[3], "result valid after second UART run");
+        end
+
+        // 9. button run is also reported over UART
+        $display("-- 9. button run reports over UART");
+        begin
+            logic [7:0] f [0:FRAME_LEN-1];
+            bit ok;
+            press_reset();
+            fork
+                run_and_wait(finished);
+                uart_recv_frame(f, ok);
+            join
+            check(finished && ok, "button run finished and reply received");
+            check(f[0] == 8'h52 && f[1] == dut.result_class, "reply digit = HW result_class");
+            bad = 0;
+            for (int c = 0; c < NUM_CLASS; c++)
+                if (frame_score(f, c) !== dut.fc_scores[c]) bad++;
+            check(bad == 0, "reply scores = HW fc_scores");
+        end
 
         $display("==================================================");
         if (n_fail == 0) $display("  ==> NPU_TOP PASS (all checks)");

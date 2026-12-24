@@ -34,7 +34,7 @@ flowchart TB
 
         subgraph S1["Stage 1 · Conv1 · 28×28 → 26×26, 4 channels"]
             FSM["conv1_fsm<br/>raster scan addr 0..783"]
-            ROM["rom_image_mem<br/>784 × 8b · input_img.hex"]
+            ROM["image_ram<br/>1024 × 8b · init input_img.hex · UART write port"]
             WB["conv1_wb_loader<br/>conv1_weights.hex · conv1_bias.hex"]
             subgraph CORE["conv_core1"]
                 LB["line_buffer<br/>59-deep shift register → 3×3 window"]
@@ -66,6 +66,12 @@ flowchart TB
                 MAC["sequential MAC<br/>1 feature / clk · int32 acc · 10 classes"]
             end
             AM["argmax10<br/>combinational"]
+        end
+
+        subgraph UART["UART host interface · uart_ctrl"]
+            URX["uart_rx<br/>8N1, 115200"]
+            UFSM["loader / reply FSM<br/>784 px → soft reset → start → 42-byte reply"]
+            UTX["uart_tx"]
         end
 
         subgraph DISP["Status and display"]
@@ -128,6 +134,13 @@ flowchart TB
     LATCH --> ENC
     DBG --> ENC
     ENC -->|"jc = D,C,B,A · jd = Cat,G,F,E"| SEG
+    URX -->|"byte · valid"| UFSM
+    UFSM -->|"img_wr_en · addr · data"| ROM
+    UFSM -->|"soft reset"| RST
+    UFSM -->|"start"| STRT
+    LATCH -->|"result_valid · result_class"| UFSM
+    MAC -->|"scores[10]"| UFSM
+    UFSM --> UTX
     LATCH -->|"LED0 conv1 done · LED3 result valid"| LED
     WRC -->|"LED1 RAM written"| LED
     FFSM -->|"LED2 flatten done"| LED
@@ -136,25 +149,64 @@ flowchart TB
 ## Layout
 
 ```
-NPU.xpr                 Vivado project
-NPU.srcs/sources_1/new  RTL (top level: NPU_TOP.sv)
-NPU.srcs/sim_1/new      Testbenches (npu_top_tb.sv, conv1_tb.sv, fcl_tb.sv)
-NPU_GUIDE.md            Walkthrough of every module
+NPU.xpr                        Vivado project
+NPU.srcs/sources_1/new         RTL (core top: NPU_TOP.sv, board top: NPU_BOARD_TOP.sv)
+NPU.srcs/constrs_1/new         Pin and timing constraints for the XCKU5P core board + XCKU5PHAT hat
+NPU.srcs/sim_1/new             Testbenches (npu_top_tb.sv, conv1_tb.sv, fcl_tb.sv)
+tools/send_image.py            Send an image over UART and print the result
+NPU_GUIDE.md                   Walkthrough of every module
 ```
 
 ## Running
 
 1. Open `NPU.xpr` in Vivado.
 2. Make sure the `.hex` files (image, weights, biases, golden outputs) are in the project's `mem` folders.
-3. Run `npu_top_tb` in simulation, or synthesize and program the board.
+3. Run `npu_top_tb` in simulation (checks every stage against golden data, plus the UART path), or synthesize `NPU_BOARD_TOP` and program the board.
 
-## On the board
+## On the board (XCKU5P core board + XCKU5PHAT hat)
+
+`NPU_BOARD_TOP` wraps `NPU_TOP` and adapts it to the hat: differential 100 MHz clock in,
+active-low buttons, and a common-anode 7-segment display. The core RTL is unchanged.
 
 | Control | Function |
 |---------|----------|
-| BTN0 | Reset |
-| BTN1 | Run one inference |
-| SW3 | 0 = show digit, 1 = debug view |
-| LED0-3 | Conv done, RAM written, flatten done, result ready |
+| SW1 (button) | Reset. Press once after programming. |
+| SW2 (button) | Run one inference |
+| S4 (slide) | 0 = show predicted digit, 1 = debug view |
+| S1, S2 (slide) | Debug view: conv1 channel to show |
+| S3 (slide) | Debug view: 0 = low nibble, 1 = high nibble |
+| D1..D4 (LEDs) | Conv done, RAM written, flatten done, result ready |
+| 7-seg J5 | Shows `-` until the result is ready, then the digit |
+
+One image per reset: press SW1, then SW2. At power-up the image RAM holds `input_img.hex`.
+
+## Loading images over UART
+
+Connect a 3.3 V USB-serial adapter to header J6: adapter TXD to pin 1, adapter RXD to pin 3, GND to pin 44. 115200 baud, 8N1.
+
+A Nucleo-F767ZI running the `UART_USB` bridge firmware works as the adapter: the PC talks to the
+ST-LINK virtual COM port, and the Nucleo forwards bytes to USART2.
+
+| Nucleo pin | Signal | FPGA hat |
+|------------|--------|----------|
+| CN9 pin 6 (PD5, USART2_TX) | to FPGA | J6 pin 1 (uart_rx) |
+| CN9 pin 1 (PA3 / A0, USART2_RX) | from FPGA | J6 pin 3 (uart_tx) |
+| GND | ground | J6 pin 44 |
+
+```
+pip install pyserial pillow
+python tools/send_image.py COM5 NPU.srcs/sources_1/mem/input_img.hex   # should answer 0
+python tools/send_image.py COM5 my_digit.png --invert --show
+python tools/send_image.py COM5 --listen                                # report a button-started run
+```
+
+Protocol (`uart_ctrl.sv`):
+
+| Direction | Bytes | Meaning |
+|-----------|-------|---------|
+| host → NPU | 784 | pixels, 28×28 row-major, 0..255 |
+| NPU → host | 42 | `'R'`, predicted digit, 10 × int32 scores (little-endian) |
+
+After the 784th byte the controller resets the pipeline, starts one inference and sends the reply. A reply is also sent after a button-started run. If the host stops mid-image for more than 0.5 s the partial image is dropped and the next byte is pixel 0 again.
 
 See [NPU_GUIDE.md](NPU_GUIDE.md) for a detailed explanation of the design.

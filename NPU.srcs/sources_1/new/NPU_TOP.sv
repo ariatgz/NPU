@@ -4,7 +4,7 @@
 // NPU_TOP
 //   MNIST inference pipeline, one image per reset:
 //
-//   image ROM -> line_buffer + sys_array (conv1, 4ch, 3x3)
+//   image RAM -> line_buffer + sys_array (conv1, 4ch, 3x3)
 //             -> ReLU + 2x2 maxpool (conv2_top)        26x26 -> 13x13
 //             -> 4x conv RAM (169 entries per channel)
 //             -> flatten (fc_input_buffer)             4 x 169 -> 676
@@ -25,15 +25,25 @@
 //
 // 7-seg (one digit on PMOD JC/JD, segments active high)
 //   shows '-' until the prediction is ready
+//
+// UART (8N1, 115200 by default, see uart_ctrl.sv for the protocol)
+//   uart_rx : 784 pixel bytes -> image RAM, then soft reset + auto start
+//   uart_tx : 42-byte result frame ('R', digit, 10 x int32 scores) after
+//             every inference, whether started over UART or with BTN[1]
 // ============================================================================
 
-module NPU_TOP(
+module NPU_TOP #(
+    parameter int UART_CLKS_PER_BIT = 87,           // 10 MHz / 115200
+    parameter int UART_TIMEOUT_CLKS = 5_000_000     // 0.5 s: drop a partial image
+)(
     input  logic       CLK,         // 100 MHz
     input  logic [3:0] SW,
     input  logic [3:0] BTN,
     output logic [3:0] LED,
     output logic [3:0] jc,          // PMOD JC: A,B,C,D
-    output logic [3:0] jd           // PMOD JD: E,F,G,Cathode
+    output logic [3:0] jd,          // PMOD JD: E,F,G,Cathode
+    input  logic       uart_rx,
+    output logic       uart_tx
     );
 
     // ------------------------------------------------------------------
@@ -71,18 +81,33 @@ module NPU_TOP(
 
 
     // ------------------------------------------------------------------
-    // Reset: assert immediately, release in sync with clk_npu
+    // Resets
+    //   rst_hw : BTN[0] only. Used by the UART controller, which must keep
+    //            running while it resets the pipeline.
+    //   reset  : BTN[0] or a soft reset from the UART controller. Asserted
+    //            immediately, released in sync with clk_npu.
     // ------------------------------------------------------------------
+    logic [1:0] rst_hw_sync;
+    logic       rst_hw;
     logic [1:0] rst_sync;
     logic       reset;
+    logic       uart_soft_rst;
+    logic       uart_start;
 
     always_ff @(posedge clk_npu or posedge BTN[0]) begin
-        if (BTN[0]) rst_sync <= 2'b11;
-        else        rst_sync <= {rst_sync[0], 1'b0};
+        if (BTN[0]) rst_hw_sync <= 2'b11;
+        else        rst_hw_sync <= {rst_hw_sync[0], 1'b0};
+    end
+
+    assign rst_hw = rst_hw_sync[1];
+
+    always_ff @(posedge clk_npu or posedge BTN[0]) begin
+        if (BTN[0])             rst_sync <= 2'b11;
+        else if (uart_soft_rst) rst_sync <= 2'b11;
+        else                    rst_sync <= {rst_sync[0], 1'b0};
     end
 
     assign reset = rst_sync[1];
-
 
 
     logic [2:0] start_sync;
@@ -91,7 +116,7 @@ module NPU_TOP(
 
     always_ff @(posedge clk_npu or posedge reset) begin
         if (reset) start_sync <= 3'b000;
-        else       start_sync <= {start_sync[1:0], BTN[1]};
+        else       start_sync <= {start_sync[1:0], BTN[1] | uart_start};
     end
 
     assign start_pulse = start_sync[1] & ~start_sync[2] & ~busy;
@@ -105,7 +130,7 @@ module NPU_TOP(
     // ==================================================================
     // Stage 1: Conv1
     //   cycle t   : FSM drives rom_addr / rom_rd_en (combinational)
-    //   cycle t+1 : rom_image_mem registers the pixel
+    //   cycle t+1 : image_ram registers the pixel
     //   cycle t+2 : pixel is in line_buffer shift_reg[0],
     //               sys_array output for that window is valid
     // ==================================================================
@@ -128,13 +153,22 @@ module NPU_TOP(
         .done      (conv1_done)
     );
 
-    rom_image_mem #(
-        .IMAGE_SIZE (IMG_SIZE)
-    ) u_image_rom (
-        .clk      (clk_npu),
-        .rd_en    (rom_rd_en),
-        .addr     (rom_addr),
-        .data_out (rom_data)
+    logic                  img_wr_en;
+    logic [RAM_ADDR_W-1:0] img_wr_addr;
+    logic [7:0]            img_wr_data;
+
+    image_ram #(
+        .ADDR_W     (RAM_ADDR_W),
+        .IMAGE_SIZE (IMG_SIZE),
+        .INIT_FILE  ("input_img.hex")
+    ) u_image_ram (
+        .clk     (clk_npu),
+        .wr_en   (img_wr_en),
+        .wr_addr (img_wr_addr),
+        .wr_data (img_wr_data),
+        .rd_en   (rom_rd_en),
+        .rd_addr (rom_addr[RAM_ADDR_W-1:0]),
+        .rd_data (rom_data)
     );
 
     logic [15:0] conv1_weights [NUM_CH-1:0][2:0][2:0];
@@ -334,6 +368,31 @@ module NPU_TOP(
             end
         end
     end
+
+    // ==================================================================
+    // UART host interface: image load, auto run, result frame
+    // ==================================================================
+    uart_ctrl #(
+        .CLKS_PER_BIT (UART_CLKS_PER_BIT),
+        .IMAGE_SIZE   (IMG_SIZE),
+        .ADDR_W       (RAM_ADDR_W),
+        .NUM_CLASS    (NUM_CLASS),
+        .TIMEOUT_CLKS (UART_TIMEOUT_CLKS)
+    ) u_uart (
+        .clk          (clk_npu),
+        .rst          (rst_hw),
+        .rx           (uart_rx),
+        .tx           (uart_tx),
+        .img_wr_en    (img_wr_en),
+        .img_wr_addr  (img_wr_addr),
+        .img_wr_data  (img_wr_data),
+        .soft_rst     (uart_soft_rst),
+        .start        (uart_start),
+        .pipe_reset   (reset),
+        .result_valid (result_valid),
+        .result_class (result_class),
+        .scores       (fc_scores)
+    );
 
     // Debug: hold the last conv1 output of every channel
     logic [15:0] conv1_last [NUM_CH-1:0];

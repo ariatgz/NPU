@@ -15,3 +15,6 @@ NPU.gen/
 *.wpc
 *.db
 .cache/
+NPU.srcs/utils_1/
+__pycache__/
+*.pyc
