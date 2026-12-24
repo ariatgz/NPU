@@ -10,8 +10,9 @@ A small neural processing unit in SystemVerilog that classifies MNIST digits on 
 
 All math is integer: int8 weights and activations, int32 accumulators.
 
-The weight files from the book are not a trained model (13% on the MNIST test set). A trained set
-with 96.7% bit-exact accuracy lives on the `trained-weights` branch; see `tools/images/README.md`.
+The weights in `NPU.srcs/sources_1/mem` are trained with `tools/train_npu.py` and score 96.74% on
+the MNIST test set with bit-exact hardware arithmetic. `input_img.hex` is an MNIST 7. The original
+untrained book weights are on the `main` branch; see `tools/images/README.md`.
 
 ## Architecture
 
@@ -202,7 +203,7 @@ ST-LINK virtual COM port, and the Nucleo forwards bytes to USART2.
 
 ```
 pip install pyserial pillow
-python tools/send_image.py COM5 NPU.srcs/sources_1/mem/input_img.hex   # should answer 0
+python tools/send_image.py COM5 NPU.srcs/sources_1/mem/input_img.hex   # should answer 7
 python tools/send_image.py COM5 my_digit.png --invert --show
 python tools/send_image.py COM5 --listen                                # report a button-started run
 ```
