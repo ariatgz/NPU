@@ -10,6 +10,9 @@ A small neural processing unit in SystemVerilog that classifies MNIST digits on 
 
 All math is integer: int8 weights and activations, int32 accumulators.
 
+The weight files from the book are not a trained model (13% on the MNIST test set). A trained set
+with 96.7% bit-exact accuracy lives on the `trained-weights` branch; see `tools/images/README.md`.
+
 ## Architecture
 
 Everything below the clock divider runs on `clk_npu` (10 MHz) with the synchronised asynchronous `reset`. One image is processed per reset; `BTN1` starts it.
@@ -154,6 +157,10 @@ NPU.srcs/sources_1/new         RTL (core top: NPU_TOP.sv, board top: NPU_BOARD_T
 NPU.srcs/constrs_1/new         Pin and timing constraints for the XCKU5P core board + XCKU5PHAT hat
 NPU.srcs/sim_1/new             Testbenches (npu_top_tb.sv, conv1_tb.sv, fcl_tb.sv)
 tools/send_image.py            Send an image over UART and print the result
+tools/images/                  One MNIST digit per class as .hex, with expected outputs
+tools/npu_model.py             Bit-exact Python model of the RTL (used for golden files)
+tools/gen_golden.py            Regenerate the simulation golden files
+tools/train_npu.py             Quantization-aware training of the network (numpy)
 NPU_GUIDE.md                   Walkthrough of every module
 ```
 
