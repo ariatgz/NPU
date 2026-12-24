@@ -189,6 +189,42 @@ active-low buttons, and a common-anode 7-segment display. The core RTL is unchan
 
 One image per reset: press SW1, then SW2. At power-up the image RAM holds `input_img.hex`.
 
+## Performance
+
+Measured, not estimated. FPGA numbers are cycle counts from `npu_top_tb` (the RTL is cycle exact);
+laptop numbers are the same integer network on an i9-14900HX (24 cores), best of several runs.
+
+| Where | Per-image latency | Images / s | Notes |
+|-------|------------------:|-----------:|-------|
+| FPGA NPU, 10 MHz core clock | 0.94 ms (9,423 cycles) | 1,060 | one image per reset, no batching |
+| FPGA NPU, end to end over UART | ~73 ms | ~14 | 784 bytes up + 42 bytes down at 115200 baud |
+| Laptop, pure-Python bit-exact model (`tools/npu_model.py`) | 20.9 ms | 48 | what `--predict` runs |
+| Laptop, numpy int32, one image at a time | 68 µs | 14,700 | same arithmetic |
+| Laptop, PyTorch CPU, one image at a time | 51 µs | 19,600 | float32, 32 threads |
+| Laptop, PyTorch CPU, batch of 10,000 | 4.1 µs | 244,000 | throughput, not latency |
+
+So as built the FPGA is about 22× faster than the plain Python model, but a vectorised CPU
+implementation beats it by 14× on latency and by 230× on batched throughput. That is not a
+property of FPGAs, it is this design's choices:
+
+| Where the 9,423 cycles go | Cycles | Why |
+|---------------------------|-------:|-----|
+| conv1 + ReLU + maxpool + RAM write | 786 | streams 784 pixels, one per clock: already efficient |
+| flatten (4 RAMs → 1 RAM) | 1,183 | 7 clocks per pooled pixel, a pure copy |
+| fcl loads the 676 features into registers | 678 | a second copy |
+| fc_core | 6,770 | **one** multiply per clock for 10 × 676 MACs |
+
+The laptop runs at ~5 GHz with 24 cores and 256-bit SIMD; the NPU runs at 10 MHz with one
+multiplier. Headroom in the current RTL, from the implementation timing report (the 10 MHz
+domain's worst path is about 9 ns):
+
+- Run the core at 100 MHz instead of dividing by 10: ~94 µs per image, 10× faster, no logic change.
+- Compute the 10 classes in parallel (10 multipliers, 10 of the 1,824 DSPs): FC drops from 6,770
+  to 677 cycles, total ~3,300 cycles, ~33 µs at 100 MHz.
+- Drop the two copies (flatten and the feature register file) and overlap the FC with the conv
+  stream: bounded by the 784-pixel input, ~8 µs per image at 100 MHz, i.e. faster per image than
+  the laptop's batched PyTorch, at a few watts instead of a laptop.
+
 ## Loading images over UART
 
 Connect a 3.3 V USB-serial adapter to header J6: adapter TXD to pin 1, adapter RXD to pin 3, GND to pin 44. 115200 baud, 8N1.
