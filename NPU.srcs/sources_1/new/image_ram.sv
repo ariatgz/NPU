@@ -6,9 +6,6 @@
 //   Power-up contents come from INIT_FILE ($readmemh, synthesises to BRAM
 //   init), so the design still works with no UART connected. The UART loader
 //   overwrites it at run time.
-//
-//   Read side behaves exactly like rom_image_mem: 1-clock latency, and
-//   rd_data is 0 whenever rd_en is low (the line buffer relies on that).
 // ============================================================================
 
 module image_ram #(

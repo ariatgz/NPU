@@ -1,5 +1,5 @@
 `timescale 1ns / 1ps
-
+// The UART MODULES ARE AI-GENERATED FOR THE SOLE PURPOSE OF TESTING.
 // ============================================================================
 // uart_ctrl
 //   Host interface for NPU_TOP over a UART (8N1).
