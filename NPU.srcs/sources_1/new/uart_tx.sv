@@ -1,5 +1,5 @@
 `timescale 1ns / 1ps
-
+// The UART MODULES ARE AI-GENERATED FOR THE SOLE PURPOSE OF TESTING.
 // ============================================================================
 // uart_tx
 //   8N1 transmitter. Pulse start with data stable; busy stays high until the

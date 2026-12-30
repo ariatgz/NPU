@@ -1,5 +1,5 @@
 `timescale 1ns / 1ps
-
+// The UART MODULES ARE AI-GENERATED FOR THE SOLE PURPOSE OF TESTING.
 // ============================================================================
 // uart_rx
 //   8N1 receiver. Samples each bit in the middle of its period.

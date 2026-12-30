@@ -44,7 +44,6 @@ generate
 
             for (j = 0 ; j <3 ; j= j+1 ) begin
                 for(k = 0; k < 3;k= k+1) begin
-                    //data_in(Unsigned 8b) -> signed 9b (MSB=0)
                     logic signed [8:0] a_s;
                     logic signed [7:0] w_s;
 

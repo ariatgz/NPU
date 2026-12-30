@@ -3,17 +3,17 @@
 
 module maxpool2x2_stream #(
     parameter DATA_W = 16,
-    parameter IN_W   = 26,   // Input feature map horizontal size
-    parameter IN_H   = 26    // Input feature map vertical size
+    parameter IN_W   = 26,   
+    parameter IN_H   = 26    
 )(
     input  wire                     clk,
     input  wire                     rst,
-    input  wire signed [DATA_W-1:0] in_data,   // ReLU output
-    input  wire                     in_valid,  // ReLU valid
+    input  wire signed [DATA_W-1:0] in_data,   
+    input  wire                     in_valid, 
 
-    output reg  signed [DATA_W-1:0] pool_out,  // 2×2 max result
+    output reg  signed [DATA_W-1:0] pool_out,  
     output reg                      pool_valid,
-    output reg                      pool_last  // Show last pool pixel
+    output reg                      pool_last  
 );
 
     // One-line buffer: Save previous row
@@ -49,21 +49,17 @@ module maxpool2x2_stream #(
                 bottom_pix = in_data;
 
                 if (row_cnt[0] == 1'b0) begin
-                    // Even row: only stores the current value in the line buffer
                     linebuf[col_cnt] <= in_data;
 
                 end else begin
-                    // Odd row: calculate vertical max from top/bottom pixels
                     if (top_pix >= bottom_pix)
                         v_max = top_pix;
                     else
                         v_max = bottom_pix;
 
                     if (col_cnt[0] == 1'b0) begin
-                        // Even col: Save left vertical max
                         v_max_left <= v_max;
                     end else begin
-                        // Odd col: 2×2 max calculation + output
                         if (v_max >= v_max_left)
                             pool_out <= v_max;
                         else
@@ -71,7 +67,6 @@ module maxpool2x2_stream #(
 
                         pool_valid <= 1'b1;
 
-                        // Check if it is the last pooled pixel
                         if ((row_cnt == IN_H-1) && (col_cnt == IN_W-1)) begin
                             pool_last <= 1'b1;
                         end

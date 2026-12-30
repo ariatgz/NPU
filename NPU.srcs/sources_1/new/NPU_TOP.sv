@@ -10,7 +10,7 @@
 //             -> flatten (fc_input_buffer)             4 x 169 -> 676
 //             -> FC (fcl = loader + fc_core + argmax10) 676 -> 10 -> class
 //
-// Controls
+// Controls (for my custom board)
 //   BTN[0] : reset (also clears the result)
 //   BTN[1] : start one inference (ignored while one is running / done)
 //   SW[3]  : 0 = show predicted digit, 1 = debug view
@@ -25,15 +25,10 @@
 //
 // 7-seg (one digit on PMOD JC/JD, segments active high)
 //   shows '-' until the prediction is ready
-//
-// UART (8N1, 115200 by default, see uart_ctrl.sv for the protocol)
-//   uart_rx : 784 pixel bytes -> image RAM, then soft reset + auto start
-//   uart_tx : 42-byte result frame ('R', digit, 10 x int32 scores) after
-//             every inference, whether started over UART or with BTN[1]
 // ============================================================================
 
 module NPU_TOP #(
-    parameter int UART_CLKS_PER_BIT = 87,           // 10 MHz / 115200
+    parameter int UART_CLKS_PER_BIT = 87,           // 10 MHz / 115200, These are set for my board only
     parameter int UART_TIMEOUT_CLKS = 5_000_000     // 0.5 s: drop a partial image
 )(
     input  logic       CLK,         // 100 MHz

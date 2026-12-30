@@ -101,8 +101,6 @@ module fcl #(
                 end
 
                 S_DONE: begin
-                    // hold the result until reset (one image per reset,
-                    // same as fc_input_buffer). core_start stays high so
                     // fc_core keeps scores_valid / pred_valid high.
                 end
 
